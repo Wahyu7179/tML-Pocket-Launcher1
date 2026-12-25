@@ -1,0 +1,82 @@
+name: Buat APK Dashboard Baru
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Ambil patch dari repo Anda
+        uses: actions/checkout@v4
+        with:
+          path: punyaku
+
+      - name: Ambil kode asli v0.2.1
+        uses: actions/checkout@v4
+        with:
+          repository: FireworkSky/tML-Pocket-Launcher
+          ref: v0.2.1
+          path: src
+          submodules: recursive
+
+      - name: Pasang dashboard baru
+        run: git -C src apply "$GITHUB_WORKSPACE/punyaku/dashboard-baru.patch"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # package-lock.json di v0.2.1 tidak sinkron, jadi "npm ci" gagal
+      - name: Pasang dependensi UI
+        working-directory: src/ui/launcher
+        run: npm install --no-save
+
+      - name: Pasang Android SDK
+        run: |
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDK" --licenses > /dev/null
+          LIST="$("$SDK" --channel=3 --list 2>/dev/null)"
+          pick() { echo "$LIST" | awk '{print $1}' | grep -E "$1" | sort -V | tail -n 1; }
+          (yes || true) | "$SDK" --channel=3 \
+            "$(pick '^platforms;android-37(\.0)?$')" \
+            "$(pick '^build-tools;37\.')" \
+            "$(pick '^cmake;(3\.28\.3|3\.31\.6|3\.22\.1)$')" \
+            "$(pick '^ndk;30\.0\.14904198$')"
+
+      - name: Unduh referensi tModLoader
+        run: |
+          mkdir -p "$RUNNER_TEMP/tml-ref"
+          curl -fSL https://github.com/tModLoader/tModLoader/releases/download/v2026.10.3.1/tModLoader.zip -o "$RUNNER_TEMP/tml.zip"
+          unzip -q "$RUNNER_TEMP/tml.zip" -d "$RUNNER_TEMP/tml-ref"
+
+      - name: Build APK
+        working-directory: src
+        env:
+          TML_REFERENCE_ROOT: ${{ runner.temp }}/tml-ref
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tml-pocket-apk
+          path: src/android/app/build/outputs/apk/debug/*.apk
